@@ -1,0 +1,25 @@
+[project]
+name = "hr-automation-agent"
+version = "0.1.0"
+description = "HR request agent with Gemini tool calling, cited policy answers, manager approval and an n8n workflow"
+requires-python = ">=3.11"
+dependencies = ["fastapi>=0.110", "httpx>=0.27", "uvicorn>=0.29"]
+
+[project.optional-dependencies]
+dev = ["pytest>=8.2", "ruff>=0.5"]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/hr_agent"]
+
+[tool.pytest.ini_options]
+pythonpath = ["src"]
+testpaths = ["tests"]
+
+[tool.ruff]
+line-length = 100
+lint.select = ["E", "F", "I", "B", "UP", "S"]
+lint.per-file-ignores = { "tests/*" = ["S101", "S106"] }
