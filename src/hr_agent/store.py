@@ -28,7 +28,7 @@ CREATE TABLE IF NOT EXISTS usage (
   output_tokens INTEGER NOT NULL, seconds REAL NOT NULL, outcome TEXT NOT NULL
 );
 """
-STALE_SECONDS = 120
+STALE_SECONDS = 180  # Longer than the slowest request: 5 model calls of 30 seconds.
 
 
 class LeaveError(ValueError):
@@ -102,17 +102,18 @@ class Store:
         with self._db() as db:
             db.execute("DELETE FROM results WHERE request_id=? AND body IS NULL", (request_id,))
 
-    def balance(self, employee_id: str) -> dict:
+    def balance(self, employee_id: str, year: int) -> dict:
         with self._db() as db:
-            return self._balance(db, employee_id)
+            return self._balance(db, employee_id, year)
 
     @staticmethod
-    def _balance(db: sqlite3.Connection, employee_id: str) -> dict:
+    def _balance(db: sqlite3.Connection, employee_id: str, year: int) -> dict:
         total = db.execute(
             "SELECT annual_days FROM employees WHERE id=?", (employee_id,)).fetchone()[0]
         held = dict(db.execute(
-            "SELECT status, SUM(days) FROM leave_requests WHERE employee_id=? GROUP BY status",
-            (employee_id,)).fetchall())
+            "SELECT status, SUM(days) FROM leave_requests"
+            " WHERE employee_id=? AND substr(start, 1, 4)=? GROUP BY status",
+            (employee_id, f"{year:04}")).fetchall())
         approved, pending = held.get("approved", 0), held.get("pending", 0)
         return {"total": total, "approved": approved, "pending": pending,
                 "available": total - approved - pending}
@@ -136,7 +137,7 @@ class Store:
             existing = db.execute(query, (request_id,)).fetchone()
             if existing:
                 return _leave(existing)
-            available = self._balance(db, employee_id)["available"]
+            available = self._balance(db, employee_id, first.year)["available"]
             if days > available:
                 raise LeaveError(f"That needs {days} days but only {available} are available.")
             clash = db.execute(

@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import Annotated, Literal
 
 from fastapi import Depends, FastAPI, Header, HTTPException
+from fastapi import Path as PathParameter
 from pydantic import BaseModel, ConfigDict, Field
 
 from .agent import Agent
@@ -18,6 +19,7 @@ from .policies import PolicyIndex, load_sections
 from .store import Conflict, Store
 
 log = logging.getLogger(__name__)
+LeaveId = Annotated[int, PathParameter(ge=1, le=2**63 - 1)]
 Identifier = Annotated[str, Field(pattern=r"^[A-Za-z0-9_\-]{1,64}$")]
 
 
@@ -80,7 +82,7 @@ def create_app(
         return body
 
     @app.post("/v1/leave/{leave_id}/decision", dependencies=[require(manager_key)])
-    def decide(leave_id: int, decision: Decision) -> dict:
+    def decide(leave_id: LeaveId, decision: Decision) -> dict:
         try:
             return store.decide(
                 leave_id, approve=decision.decision == "approve", manager=decision.manager_id)

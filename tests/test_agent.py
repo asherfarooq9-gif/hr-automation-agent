@@ -117,8 +117,8 @@ def test_ungrounded_answers_are_not_released(ask, replies):
 def test_model_cannot_act_for_another_employee(ask, store):
     reply = call("draft_leave_request", start="2027-03-01", end="2027-03-02", employee_id="E200")
     assert ask(Scripted(reply))["status"] == "pending_approval"
-    assert store.balance("E200")["pending"] == 0
-    assert store.balance("E100")["pending"] == 2
+    assert store.balance("E200", 2027)["pending"] == 0
+    assert store.balance("E100", 2027)["pending"] == 2
 
 
 def test_model_cannot_claim_approval(ask):
@@ -129,7 +129,7 @@ def test_model_cannot_claim_approval(ask):
 
 
 def test_loop_stops(ask):
-    model = Scripted(*[call("get_leave_balance")] * 9)
+    model = Scripted(*[call("search_policy", query="leave")] * 9)
     assert ask(model)["status"] == "needs_human"
     assert len(model.replies) == 4
 
@@ -177,7 +177,7 @@ def test_parallel_drafts_cannot_overspend(store):
             pass
     with ThreadPoolExecutor(6) as pool:
         list(pool.map(draft, range(2, 8)))
-    assert store.balance("E100")["available"] >= 0
+    assert store.balance("E100", 2027)["available"] >= 0
 
 
 def test_full_leave_flow(client):
@@ -205,13 +205,15 @@ def test_request_errors(client):
     assert post(client, "r1", "something else").status_code == 409
     decision = {"manager_id": "M1", "decision": "approve"}
     assert client.post("/v1/leave/9/decision", headers=MANAGER, json=decision).status_code == 404
+    huge = client.post(f"/v1/leave/{10**30}/decision", headers=MANAGER, json=decision)
+    assert huge.status_code == 422
 
 
 def test_failed_request_can_be_retried(store, policies):
     model = Scripted(ModelError("down"), call("get_leave_balance"), say("You have 20 days."))
     client = make_client(model, store, policies)
     assert post(client, "r1", "balance?").status_code == 502
-    assert post(client, "r1", "balance?").json()["answer"] == "You have 20 days."
+    assert post(client, "r1", "balance?").json()["answer"].startswith("You have 20 days")
 
 
 def test_request_in_progress_is_not_run_twice(client, store):
@@ -239,7 +241,7 @@ def test_gemini_protocol(ask):
                               "thoughtsTokenCount": 1}})
 
     model = gemini(handler)
-    assert ask(model, "balance?")["answer"] == "20 days."
+    assert ask(model, "balance?")["answer"].startswith("You have 20 days")
     assert seen[0].headers["x-goog-api-key"] == "key"
     assert "key=" not in str(seen[0].url)
     sent = json.loads(seen[1].content)["contents"]
@@ -252,10 +254,30 @@ def test_gemini_protocol(ask):
     httpx.Response(500), httpx.Response(200, text="oops"), httpx.Response(200, json={}),
     httpx.Response(200, json={"candidates": [{"finishReason": "SAFETY"}]}),
     httpx.Response(200, json={"candidates": [{"content": {"parts": [None]}}]}),
+    httpx.Response(200, json={"candidates": [{"content": {"parts": [{"text": "x"}]}}],
+                              "usageMetadata": {"promptTokenCount": "many"}}),
 ])
 def test_bad_gemini_replies(response):
     with pytest.raises(ModelError):
         gemini(lambda _: response).generate("s", [], [])
+
+
+@pytest.mark.parametrize("args", [["x"], "abc", None])
+def test_wrong_argument_types_do_not_crash(ask, args):
+    content = {"parts": [{"functionCall": {"name": "search_policy", "args": args}}]}
+    reply = httpx.Response(200, json={"candidates": [{"content": content}]})
+    assert ask(gemini(lambda _: reply))["status"] == "needs_human"
+
+
+def test_balance_answer_cannot_carry_a_policy_claim(ask):
+    result = ask(Scripted(call("get_leave_balance"), say("Sick leave is 90 days.")))
+    assert result["answer"] == "You have 20 days of annual leave available this year."
+
+
+def test_balance_resets_each_year(store):
+    store.draft_leave("a", "E100", "2027-12-27", "2027-12-31", TODAY)
+    assert store.balance("E100", 2027)["available"] == 15
+    assert store.draft_leave("b", "E100", "2028-01-03", "2028-01-28", TODAY)["days"] == 20
 
 
 def test_usage_is_recorded_on_failure(ask, store):

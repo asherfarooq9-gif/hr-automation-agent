@@ -19,7 +19,8 @@ The model chooses which tool to call. Ordinary code decides what is allowed:
 - **Approval.** The model can only draft leave. The approval endpoint has its own key, and an
   employee cannot approve their own leave.
 - **Citations.** A policy answer is released only if it cites a section the search returned.
-  Otherwise the employee is passed to the HR team. This checks that the source is real, not that
+  Leave balances use fixed wording filled
+  in by code. Anything else is passed to the HR team. This checks that the source is real, not that
   the wording matches it.
 - **Leave rules.** Dates, balance and overlaps are checked in one database transaction, so
   parallel requests cannot overspend the balance.
@@ -63,7 +64,7 @@ employee. GitHub Actions runs it on every push.
 
 ## Tests
 
-`pytest -q` runs 39 tests, including prompt-injection style cases, invented citations, parallel
+`pytest -q` runs 45 tests, including prompt-injection style cases, invented citations, parallel
 leave requests and broken Gemini replies.
 
 ## Limits

@@ -74,14 +74,14 @@ class Agent:
         system = SYSTEM.format(today=today.isoformat())
         contents = [{"role": "user", "parts": [{"text": message}]}]
         found: set[str] = set()
-        has_balance = False
+        balance = None
         refusal = ""
         for _ in range(MAX_TURNS):
             reply = self.model.generate(system, contents, TOOLS)
             usage[0] += reply.usage[0]
             usage[1] += reply.usage[1]
             if not reply.calls:
-                return self._finish(reply.text, found, has_balance, refusal)
+                return self._finish(reply.text, found, balance, refusal)
             if len(reply.calls) > MAX_CALLS_PER_TURN:
                 raise ModelError("too many tool calls in one turn")
             responses = []
@@ -91,14 +91,15 @@ class Agent:
                     if "id" in result:
                         return self._drafted(result)
                     refusal = result["error"]
-                has_balance |= "available" in result
+                if call.name == "get_leave_balance":
+                    balance = result
                 found.update(section["id"] for section in result.get("sections", []))
                 response = {"name": call.name, "response": result}
                 if call.id:
                     response["id"] = call.id
                 responses.append({"functionResponse": response})
             contents += [reply.content, {"role": "user", "parts": responses}]
-        return self._finish("", found, has_balance, refusal)
+        return self._finish("", found, balance, refusal)
 
     def _run(self, call: Call, request_id: str, employee_id: str, today: date) -> dict:
         """The employee comes from the authenticated request, never from the model."""
@@ -107,7 +108,7 @@ class Agent:
                 sections = self.policies.search(str(call.args["query"])[:500])
                 return {"sections": [asdict(section) for section in sections]}
             if call.name == "get_leave_balance":
-                return self.store.balance(employee_id)
+                return self.store.balance(employee_id, today.year)
             if call.name == "draft_leave_request":
                 return self.store.draft_leave(
                     request_id, employee_id, call.args["start"], call.args["end"], today)
@@ -125,12 +126,16 @@ class Agent:
         return {"status": "pending_approval", "answer": answer, "citations": [], "leave": leave}
 
     @staticmethod
-    def _finish(text: str, found: set[str], has_balance: bool, refusal: str) -> dict:
+    def _finish(text: str, found: set[str], balance: dict | None, refusal: str) -> dict:
         """Release the model's text only when a tool result backs it."""
         cited = set(re.findall(r"\[([a-z0-9_\-]+#[a-z0-9\-]+)\]", text))
-        grounded = cited <= found if cited else has_balance and not found
+        grounded = bool(cited) and cited <= found
         if refusal:
             text, cited, grounded = refusal, set(), True
+        elif balance and not found and not cited:
+            # Fixed wording again: free text here could slip in an uncited policy claim.
+            text = f"You have {balance['available']} days of annual leave available this year."
+            grounded = True
         if not text or not grounded:
             return {"status": "needs_human", "answer": HANDOFF, "citations": [], "leave": None}
         return {"status": "answered", "answer": text, "citations": sorted(cited), "leave": None}

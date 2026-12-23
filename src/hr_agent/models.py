@@ -56,19 +56,25 @@ class Gemini:
             content = data["candidates"][0]["content"]
             parts = content["parts"]
             calls = [
-                Call(p["functionCall"]["name"], p["functionCall"].get("args") or {},
+                Call(p["functionCall"]["name"], _object(p["functionCall"].get("args")),
                      p["functionCall"].get("id"))
                 for p in parts if "functionCall" in p
             ]
             text = "".join(p.get("text", "") for p in parts if not p.get("thought")).strip()
             counts = data.get("usageMetadata", {})
-            usage = (counts.get("promptTokenCount", 0),
-                     counts.get("candidatesTokenCount", 0) + counts.get("thoughtsTokenCount", 0))
+            usage = (int(counts.get("promptTokenCount", 0)),
+                     int(counts.get("candidatesTokenCount", 0))
+                     + int(counts.get("thoughtsTokenCount", 0)))
         except httpx.HTTPStatusError as error:
             raise ModelError(f"Gemini returned HTTP {error.response.status_code}") from None
         except (httpx.HTTPError, ValueError, LookupError, TypeError, AttributeError) as error:
             raise ModelError(f"no usable Gemini reply ({type(error).__name__})") from None
         return Reply(text, calls, content, usage)
+
+
+def _object(args: object) -> dict:
+    """Arguments of the wrong type become an empty object, which the tool then refuses."""
+    return args if isinstance(args, dict) else {}
 
 
 class Offline:
